@@ -2,7 +2,6 @@ import type { Message } from "./chat-view";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Bot, User } from "lucide-react";
-import useTypewriter from "@/hooks/useTypewriter";
 
 interface MessageBubbleProps {
   message: Message;
@@ -10,8 +9,11 @@ interface MessageBubbleProps {
 
 export function MessageBubble({ message }: MessageBubbleProps) {
   const isUser = message.sender === "user";
-  const displayText = !isUser ? useTypewriter(message.text, 25) : message.text;
 
+  // When the message text is empty (while streaming), we want to show nothing
+  if (!message.text) {
+    return null;
+  }
 
   return (
     <div
@@ -35,7 +37,7 @@ export function MessageBubble({ message }: MessageBubbleProps) {
             : "bg-secondary text-secondary-foreground"
         )}
       >
-        <p className="text-sm whitespace-pre-wrap">{displayText}</p>
+        <p className="text-sm whitespace-pre-wrap">{message.text}</p>
       </div>
       {isUser && (
         <Avatar className="w-8 h-8">

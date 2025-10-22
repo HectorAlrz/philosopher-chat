@@ -1,11 +1,16 @@
 import { useState, useEffect, useRef } from 'react';
 
-function useTypewriter(text: string, speed: number = 50) {
+function useTypewriter(text: string, speed: number = 50, enabled: boolean = true) {
     const [displayedText, setDisplayedText] = useState('');
     const index = useRef(0);
     const timeoutRef = useRef<number | null>(null);
   
     useEffect(() => {
+        if (!enabled) {
+            setDisplayedText(text);
+            return;
+        }
+
         setDisplayedText('');
         index.current = 0;
     
@@ -24,10 +29,9 @@ function useTypewriter(text: string, speed: number = 50) {
         return () => {
           if (timeoutRef.current) clearTimeout(timeoutRef.current);
         };
-      }, [text, speed]);
+      }, [text, speed, enabled]);
   
     return displayedText;
 }
 
 export default useTypewriter;
-

@@ -66,6 +66,17 @@ export function ChatView({ philosopher }: ChatViewProps) {
   useEffect(() => {
     scrollToBottom();
   }, [messages, isLoading]);
+  
+  // This effect will be triggered when a new philosopher is selected
+  useEffect(() => {
+    setMessages([
+      {
+        id: Date.now(),
+        text: philosopher.bio,
+        sender: 'ai',
+      },
+    ]);
+  }, [philosopher]);
 
   async function onSubmit(values: z.infer<typeof formSchema>) {
     const userMessage: Message = {
@@ -77,24 +88,46 @@ export function ChatView({ philosopher }: ChatViewProps) {
     setIsLoading(true);
     form.reset();
 
-    const result = await getAIResponse(philosopher.name, values.prompt);
+    try {
+      const stream = await getAIResponse(philosopher.name, values.prompt);
+      
+      let fullResponse = "";
+      const aiMessageId = Date.now() + 1;
 
-    if (result.error) {
-      toast({
-        variant: "destructive",
-        title: "An error occurred",
-        description: result.error,
-      });
-    } else {
-      const aiMessage: Message = {
-        id: Date.now() + 1,
-        text: result.response,
-        sender: "ai",
+      // Add a placeholder for the AI message
+      setMessages((prev) => [
+        ...prev,
+        { id: aiMessageId, text: "", sender: "ai" },
+      ]);
+      
+      const reader = stream.getReader();
+      const decoder = new TextDecoder();
+
+      const read = async () => {
+        const { done, value } = await reader.read();
+        if (done) {
+          setIsLoading(false);
+          return;
+        }
+        const chunk = decoder.decode(value, { stream: true });
+        fullResponse += chunk;
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === aiMessageId ? { ...msg, text: fullResponse } : msg
+          )
+        );
+        read();
       };
-      setMessages((prev) => [...prev, aiMessage]);
-    }
+      read();
 
-    setIsLoading(false);
+    } catch (error: any) {
+        setIsLoading(false);
+        toast({
+            variant: "destructive",
+            title: "An error occurred",
+            description: error.message || "Could not get response.",
+        });
+    }
   }
 
   return (
@@ -118,7 +151,7 @@ export function ChatView({ philosopher }: ChatViewProps) {
           {messages.map((message) => (
             <MessageBubble key={message.id} message={message} />
           ))}
-          {isLoading && <TypingIndicator />}
+          {isLoading && messages[messages.length-1]?.sender === 'user' && <TypingIndicator />}
         </div>
       </ScrollArea>
       <div className="p-4 border-t bg-background/80 backdrop-blur-sm">

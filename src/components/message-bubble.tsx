@@ -9,6 +9,9 @@ interface MessageBubbleProps {
 
 export function MessageBubble({ message }: MessageBubbleProps) {
   const isUser = message.sender === "user";
+  const displayText = message.sender === "user" 
+  ? message.text 
+  : (message.displayedText ?? message.text ?? '');
 
   // When the message text is empty (while streaming), we want to show nothing
   if (!message.text) {

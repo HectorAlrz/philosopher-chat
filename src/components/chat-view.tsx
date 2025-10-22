@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import type { Philosopher } from "@/lib/philosophers";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -20,6 +20,8 @@ import {
 import { MessageBubble } from "@/components/message-bubble";
 import { TypingIndicator } from "@/components/typing-indicator";
 import { SendHorizonal } from "lucide-react";
+import useTypewriter from "@/hooks/useTypewriter";
+import { cn } from "@/lib/utils";
 
 interface ChatViewProps {
   philosopher: Philosopher;
@@ -47,6 +49,17 @@ export function ChatView({ philosopher }: ChatViewProps) {
   const { toast } = useToast();
   const scrollAreaRef = useRef<HTMLDivElement>(null);
 
+  const {
+    displayedText: aiTypingText,
+    appendChunk,
+    isTyping: isAiCurrentlyTyping,
+    reset: resetTypewriter,
+  } = useTypewriter(25);
+
+  const [currentAiTypingMessageId, setCurrentAiTypingMessageId] = useState<
+    number | null
+  >(null);
+
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: {
@@ -65,20 +78,10 @@ export function ChatView({ philosopher }: ChatViewProps) {
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages, isLoading]);
-  
-  // This effect will be triggered when a new philosopher is selected
-  useEffect(() => {
-    setMessages([
-      {
-        id: Date.now(),
-        text: philosopher.bio,
-        sender: 'ai',
-      },
-    ]);
-  }, [philosopher]);
+  }, [messages, isLoading, isAiCurrentlyTyping, aiTypingText]);
 
   async function onSubmit(values: z.infer<typeof formSchema>) {
+    console.log("User submitted prompt:", values.prompt);
     const userMessage: Message = {
       id: Date.now(),
       text: values.prompt,
@@ -88,45 +91,68 @@ export function ChatView({ philosopher }: ChatViewProps) {
     setIsLoading(true);
     form.reset();
 
+    const aiMessageId = Date.now() + 1;
+    const aiMessage: Message = {
+      id: aiMessageId,
+      text: "",
+      sender: "ai",
+    };
+    setMessages((prev) => [...prev, aiMessage]);
+
+    setCurrentAiTypingMessageId(aiMessageId);
+    resetTypewriter();
+    console.log("Started AI response stream reading.");
+
     try {
-      const stream = await getAIResponse(philosopher.name, values.prompt);
-      
-      let fullResponse = "";
-      const aiMessageId = Date.now() + 1;
+      const responseStream = await getAIResponse(
+        philosopher.name,
+        values.prompt,
+      );
+      if (!responseStream) {
+        throw new Error("Failed to get response stream.");
+      }
 
-      // Add a placeholder for the AI message
-      setMessages((prev) => [
-        ...prev,
-        { id: aiMessageId, text: "", sender: "ai" },
-      ]);
-      
-      const reader = stream.getReader();
+      const reader = responseStream.getReader();
       const decoder = new TextDecoder();
+      let done = false;
+      let fullResponse = "";
 
-      const read = async () => {
-        const { done, value } = await reader.read();
-        if (done) {
-          setIsLoading(false);
-          return;
+      while (!done) {
+        const { value, done: readerDone } = await reader.read();
+        done = readerDone;
+        if (value) {
+          const chunk = decoder.decode(value, { stream: true });
+          console.log("Received chunk:", chunk);
+          fullResponse += chunk;
+          appendChunk(chunk);
         }
-        const chunk = decoder.decode(value, { stream: true });
-        fullResponse += chunk;
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === aiMessageId ? { ...msg, text: fullResponse } : msg
-          )
-        );
-        read();
-      };
-      read();
+      }
 
+      console.log("Streaming complete. Full response:", fullResponse);
+      // After streaming is complete, update the message with the final text
+      setMessages((prevMessages) =>
+        prevMessages.map((msg) =>
+          msg.id === aiMessageId
+            ? { ...msg, text: fullResponse }
+            : msg,
+        ),
+      );
     } catch (error: any) {
-        setIsLoading(false);
-        toast({
-            variant: "destructive",
-            title: "An error occurred",
-            description: error.message || "Could not get response.",
-        });
+      console.error("Error during AI response streaming:", error);
+      toast({
+        variant: "destructive",
+        title: "An error occurred",
+        description:
+          error.message ||
+          "I am currently unable to respond. Please try again later.",
+      });
+      setMessages((prev) => prev.filter((msg) => msg.id !== aiMessageId));
+      setCurrentAiTypingMessageId(null);
+      resetTypewriter();
+    } finally {
+      setIsLoading(false);
+      setCurrentAiTypingMessageId(null);
+      console.log("AI response process finished.");
     }
   }
 
@@ -140,18 +166,37 @@ export function ChatView({ philosopher }: ChatViewProps) {
               {philosopher.name}
             </h2>
             <div className="flex items-center gap-2">
-               <span className={`w-2 h-2 rounded-full ${isLoading ? 'bg-accent' : 'bg-green-500'}`}></span>
-               <p className="text-xs text-muted-foreground">{isLoading ? 'Thinking...' : 'Ready'}</p>
+              <span
+                className={cn(
+                  "w-2 h-2 rounded-full",
+                  isLoading || isAiCurrentlyTyping ? "bg-accent" : "bg-green-500",
+                )}
+              ></span>
+              <p className="text-xs text-muted-foreground">
+                {isLoading || isAiCurrentlyTyping ? "Thinking..." : "Ready"}
+              </p>
             </div>
           </div>
         </div>
       </div>
       <ScrollArea className="flex-grow p-4" ref={scrollAreaRef}>
         <div className="space-y-4">
-          {messages.map((message) => (
-            <MessageBubble key={message.id} message={message} />
-          ))}
-          {isLoading && messages[messages.length-1]?.sender === 'user' && <TypingIndicator />}
+          {messages.map((message) => {
+            const isCurrentAiTyping = (
+              message.id === currentAiTypingMessageId && isAiCurrentlyTyping
+            );
+            console.log(`Message ID: ${message.id}, isCurrentAiTyping: ${isCurrentAiTyping}, aiTypingText: '${aiTypingText}', message.text: '${message.text}'`);
+            return (
+              <MessageBubble
+                key={message.id}
+                message={{
+                  ...message,
+                  text: isCurrentAiTyping ? aiTypingText : message.text,
+                }}
+              />
+            );
+          })}
+          {isLoading && !isAiCurrentlyTyping && <TypingIndicator />}
         </div>
       </ScrollArea>
       <div className="p-4 border-t bg-background/80 backdrop-blur-sm">
@@ -188,7 +233,7 @@ export function ChatView({ philosopher }: ChatViewProps) {
             <Button
               type="submit"
               size="icon"
-              disabled={isLoading || !form.formState.isValid}
+              disabled={isLoading || !form.formState.isValid || isAiCurrentlyTyping}
             >
               <SendHorizonal className="h-4 w-4" />
               <span className="sr-only">Send</span>
